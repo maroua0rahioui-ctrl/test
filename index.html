@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Future Continuous: Onyx Multiplayer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, onSnapshot, updateDoc, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'future-tense-game';
+
+        window.gameContext = { auth, db, appId, user: null, room: null };
+
+        onAuthStateChanged(auth, (user) => {
+            window.gameContext.user = user;
+            if (!user) signInAnonymously(auth);
+        });
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap');
+        :root { --onyx: #0a0a0a; --pure-white: #ffffff; --error-red: #ef4444; --success-green: #22c55e; }
+        body { font-family: 'Inter', sans-serif; background-color: var(--onyx); color: var(--pure-white); overflow-x: hidden; }
+        .onyx-card { background: #111111; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; }
+        .input-base { background: #1a1a1a; border: 1px solid #333; transition: all 0.3s ease; color: white; }
+        .input-base:focus { border-color: white; outline: none; }
+        .btn-onyx { background: var(--pure-white); color: var(--onyx); transition: all 0.3s ease; font-weight: bold; }
+        .btn-onyx:hover:not(:disabled) { transform: translateY(-2px); filter: brightness(0.9); }
+        .btn-onyx:disabled { opacity: 0.3; cursor: not-allowed; }
+        .view { display: none; opacity: 0; transform: translateY(10px); }
+        .view.active { display: block; animation: slideIn 0.5s forwards; }
+        @keyframes slideIn { to { opacity: 1; transform: translateY(0); } }
+        .loader { border: 2px solid #333; border-top: 2px solid white; border-radius: 50%; width: 20px; height: 20px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #111; }
+        ::-webkit-scrollbar-thumb { background: #333; border-radius: 10px; }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-6">
+
+    <div class="max-w-2xl w-full">
+        <div class="onyx-card p-8 md:p-12 relative overflow-hidden">
+            
+            <!-- VIEW: LOGIN/JOIN -->
+            <div id="view-home" class="view active text-center">
+                <h1 class="text-4xl font-extrabold tracking-tighter mb-2">TIME TRAVEL AGENCY.</h1>
+                <p class="text-neutral-500 mb-10 text-sm tracking-widest uppercase">Multiplayer Access Point</p>
+                
+                <div class="space-y-4">
+                    <input type="text" id="join-code" placeholder="ENTER GAME CODE" class="input-base w-full p-4 rounded-lg text-center tracking-[0.5em] font-bold">
+                    <button onclick="joinGame()" class="btn-onyx w-full py-4 rounded-lg uppercase text-sm tracking-widest">Join Session</button>
+                    
+                    <div class="pt-8 border-t border-neutral-800 mt-8">
+                        <button onclick="showView('view-login')" class="text-neutral-600 hover:text-white text-xs uppercase tracking-widest transition-colors">Admin Portal</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- VIEW: ADMIN LOGIN -->
+            <div id="view-login" class="view">
+                <button onclick="showView('view-home')" class="text-xs text-neutral-500 mb-6 flex items-center hover:text-white uppercase tracking-widest">
+                    <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M15 19l-7-7 7-7"></path></svg> Back
+                </button>
+                <h2 class="text-xl font-bold mb-8 uppercase tracking-widest">Authorization Required</h2>
+                <div class="space-y-4">
+                    <input type="text" id="admin-user" placeholder="USERNAME" class="input-base w-full p-4 rounded-lg">
+                    <input type="password" id="admin-pass" placeholder="PASSWORD" class="input-base w-full p-4 rounded-lg">
+                    <button onclick="handleAdminLogin()" class="btn-onyx w-full py-4 rounded-lg uppercase text-sm tracking-widest">Verify Identity</button>
+                </div>
+            </div>
+
+            <!-- VIEW: ADMIN DASHBOARD -->
+            <div id="view-admin" class="view">
+                <div class="flex justify-between items-center mb-6 border-b border-neutral-800 pb-4">
+                    <h2 class="text-lg font-bold uppercase tracking-widest">Host Command</h2>
+                    <button onclick="showView('view-home')" class="text-xs text-red-500 uppercase tracking-widest">Logout</button>
+                </div>
+                
+                <div class="max-h-[60vh] overflow-y-auto pr-2 space-y-6 mb-6" id="admin-scroll-area">
+                    <div>
+                        <label class="text-[10px] text-neutral-500 font-bold uppercase tracking-widest block mb-2">Room Code</label>
+                        <input type="text" id="room-code-input" placeholder="e.g. ALPHA7" class="input-base w-full p-3 rounded-lg font-bold">
+                    </div>
+                    
+                    <div id="questions-list" class="space-y-4">
+                        <!-- Dynamic Questions Go Here -->
+                    </div>
+
+                    <button onclick="addQuestionField()" class="w-full py-3 border border-dashed border-neutral-700 text-neutral-500 text-xs uppercase font-bold rounded-lg hover:border-white hover:text-white transition-all">
+                        + Add Question
+                    </button>
+                </div>
+
+                <button onclick="createGame()" class="btn-onyx w-full py-4 rounded-lg uppercase text-sm tracking-widest">Deploy Game Session</button>
+            </div>
+
+            <!-- VIEW: LOBBY / WAITING -->
+            <div id="view-lobby" class="view text-center">
+                <div class="mb-8">
+                    <div class="loader mx-auto mb-4"></div>
+                    <h2 class="text-2xl font-bold tracking-tight uppercase">Synchronizing...</h2>
+                    <p class="text-neutral-500 text-xs tracking-widest mt-2">WAITING FOR HOST TO START PHASE</p>
+                </div>
+                <div id="lobby-info" class="p-6 border border-neutral-800 rounded-xl bg-neutral-900/50">
+                    <span class="text-[10px] text-neutral-500 font-bold uppercase block mb-1">Session ID</span>
+                    <span id="display-room-code" class="text-2xl font-black tracking-widest">----</span>
+                </div>
+            </div>
+
+            <!-- VIEW: GAMEPLAY -->
+            <div id="view-game" class="view">
+                <div class="flex justify-between items-center mb-8">
+                    <span id="timer-display" class="text-sm font-mono border border-white/20 px-3 py-1 rounded">00:30</span>
+                    <div class="text-right">
+                        <span id="question-progress" class="text-[10px] font-bold text-neutral-500 uppercase tracking-widest block">Question 1/1</span>
+                    </div>
+                </div>
+                
+                <h3 id="game-question" class="text-xl font-bold mb-8 leading-tight">--</h3>
+                
+                <input type="text" id="game-answer" oninput="checkGameAnswer()" placeholder="Type response..." class="input-base w-full p-6 rounded-xl text-lg mb-4">
+                
+                <div id="game-feedback" class="text-xs uppercase tracking-widest font-bold"></div>
+            </div>
+
+            <!-- VIEW: SUCCESS -->
+            <div id="view-success" class="view text-center">
+                <div class="mb-6 text-4xl">🏆</div>
+                <h2 class="text-3xl font-extrabold tracking-tighter mb-4">MISSION COMPLETE.</h2>
+                <p class="text-neutral-400 text-xs tracking-widest mb-10 leading-relaxed">You successfully navigated the temporal streams.<br>All phases cleared.</p>
+                <button onclick="location.reload()" class="btn-onyx px-10 py-4 rounded-lg uppercase text-xs tracking-widest">Return to Base</button>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        let questionCount = 0;
+
+        function showView(viewId) {
+            document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+            document.getElementById(viewId).classList.add('active');
+        }
+
+        function addQuestionField() {
+            questionCount++;
+            const container = document.getElementById('questions-list');
+            const div = document.createElement('div');
+            div.className = "p-4 border border-neutral-800 rounded-lg bg-neutral-900/30 relative q-block";
+            div.id = `q-block-${questionCount}`;
+            div.innerHTML = `
+                <div class="flex justify-between items-center mb-3">
+                    <label class="text-[10px] text-neutral-500 font-bold uppercase tracking-widest">Phase ${questionCount}</label>
+                    <button onclick="removeQuestion(${questionCount})" class="text-[10px] text-red-500 hover:text-red-400">REMOVE</button>
+                </div>
+                <input type="text" class="q-text input-base w-full p-3 rounded-lg text-sm mb-2" placeholder="Question (e.g. At 5 PM, they... (work))">
+                <input type="text" class="q-ans input-base w-full p-3 rounded-lg text-sm mb-2" placeholder="Correct Answer (e.g. will be working)">
+                <input type="number" class="q-time input-base w-full p-3 rounded-lg text-sm" placeholder="Seconds (e.g. 30)">
+            `;
+            container.appendChild(div);
+            div.scrollIntoView({ behavior: 'smooth' });
+        }
+
+        function removeQuestion(id) {
+            document.getElementById(`q-block-${id}`).remove();
+        }
+
+        async function handleAdminLogin() {
+            const user = document.getElementById('admin-user').value;
+            const pass = document.getElementById('admin-pass').value;
+            if (user === 'maroua' && pass === '123456789') {
+                showView('view-admin');
+                if (questionCount === 0) addQuestionField();
+            } else {
+                alert('ACCESS DENIED: INVALID CREDENTIALS');
+            }
+        }
+
+        async function createGame() {
+            const { db, appId } = window.gameContext;
+            const code = document.getElementById('room-code-input').value.toUpperCase().trim();
+            
+            const qBlocks = document.querySelectorAll('.q-block');
+            const questions = [];
+
+            qBlocks.forEach(block => {
+                const q = block.querySelector('.q-text').value;
+                const a = block.querySelector('.q-ans').value.toLowerCase().trim();
+                const t = parseInt(block.querySelector('.q-time').value) || 30;
+                if (q && a) questions.push({ question: q, answer: a, time: t });
+            });
+
+            if (!code || questions.length === 0) return alert("Please provide a room code and at least one complete question.");
+
+            try {
+                const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', code);
+                await setDoc(roomRef, {
+                    active: true,
+                    questions, // Now an array of questions
+                    status: 'active',
+                    timestamp: Date.now()
+                });
+                alert(`GAME ${code} DEPLOYED WITH ${questions.length} PHASES`);
+                showView('view-home');
+            } catch (e) {
+                console.error(e);
+            }
+        }
+
+        let unsubscribeRoom = null;
+        async function joinGame() {
+            const code = document.getElementById('join-code').value.toUpperCase().trim();
+            if (!code) return;
+
+            const { db, appId } = window.gameContext;
+            const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', code);
+            
+            const snap = await getDoc(roomRef);
+            if (!snap.exists()) return alert("INVALID GAME CODE");
+
+            document.getElementById('display-room-code').innerText = code;
+            showView('view-lobby');
+
+            unsubscribeRoom = onSnapshot(roomRef, (doc) => {
+                const data = doc.data();
+                if (data && data.status === 'active') {
+                    startClientGame(data);
+                }
+            }, (err) => console.error(err));
+        }
+
+        let gameTimer = null;
+        let currentQuestions = [];
+        let currentQuestionIdx = 0;
+
+        function startClientGame(data) {
+            currentQuestions = data.questions;
+            currentQuestionIdx = 0;
+            loadQuestion();
+        }
+
+        function loadQuestion() {
+            showView('view-game');
+            const qData = currentQuestions[currentQuestionIdx];
+            
+            document.getElementById('game-question').innerText = qData.question;
+            document.getElementById('question-progress').innerText = `Phase ${currentQuestionIdx + 1}/${currentQuestions.length}`;
+            
+            const input = document.getElementById('game-answer');
+            input.value = "";
+            input.readOnly = false;
+            input.style.borderColor = "#333";
+            input.style.color = "white";
+            document.getElementById('game-feedback').innerText = "";
+
+            let timeLeft = qData.time;
+            const display = document.getElementById('timer-display');
+            
+            clearInterval(gameTimer);
+            gameTimer = setInterval(() => {
+                timeLeft--;
+                const mins = Math.floor(timeLeft / 60);
+                const secs = timeLeft % 60;
+                display.innerText = `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+                
+                if (timeLeft <= 0) {
+                    clearInterval(gameTimer);
+                    alert("TEMPORAL COLLAPSE: TIME EXPIRED.");
+                    location.reload();
+                }
+            }, 1000);
+        }
+
+        function checkGameAnswer() {
+            const input = document.getElementById('game-answer');
+            const val = input.value.toLowerCase().trim();
+            const feedback = document.getElementById('game-feedback');
+            const targetAnswer = currentQuestions[currentQuestionIdx].answer;
+
+            if (val === targetAnswer) {
+                clearInterval(gameTimer);
+                input.style.borderColor = "#22c55e";
+                input.style.color = "#22c55e";
+                input.readOnly = true;
+                feedback.innerText = "PHASE VERIFIED";
+                feedback.style.color = "#22c55e";
+                
+                setTimeout(() => {
+                    if (currentQuestionIdx < currentQuestions.length - 1) {
+                        currentQuestionIdx++;
+                        loadQuestion();
+                    } else {
+                        showView('view-success');
+                    }
+                }, 1000);
+            } else if (val.length >= targetAnswer.length && !targetAnswer.startsWith(val)) {
+                input.style.borderColor = "#ef4444";
+                feedback.innerText = "ERROR: SYNTAX MISMATCH";
+                feedback.style.color = "#ef4444";
+            } else {
+                input.style.borderColor = "#333";
+                feedback.innerText = "";
+            }
+        }
+    </script>
+</body>
+</html>
